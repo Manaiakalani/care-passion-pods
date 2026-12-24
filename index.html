@@ -412,12 +412,18 @@
                 <button class="modal-close" id="closeAdminLoginModal">&times;</button>
             </div>
             <div class="modal-body">
-                <div class="form-group">
-                    <label for="adminPassword">Password</label>
-                    <input type="password" id="adminPassword" placeholder="Enter admin password" required>
-                </div>
-                <p class="error-msg" id="adminError" style="display:none;">Incorrect password. Try again.</p>
-                <button class="btn-submit" id="adminLoginSubmitBtn">Log In</button>
+                <form id="adminLoginForm" autocomplete="on">
+                    <div class="form-group">
+                        <label for="adminEmail">Admin Email</label>
+                        <input type="email" id="adminEmail" placeholder="admin@example.com" autocomplete="username" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="adminPassword">Password</label>
+                        <input type="password" id="adminPassword" placeholder="Enter password" autocomplete="current-password" required>
+                    </div>
+                    <p class="error-msg" id="adminError" style="display:none;"></p>
+                    <button type="submit" class="btn-submit" id="adminLoginSubmitBtn">Log In</button>
+                </form>
             </div>
         </div>
     </div>
@@ -469,7 +475,9 @@
 
     <!-- Firebase SDK (compat mode, loaded via CDN) -->
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+    <script src="config.js"></script>
     <script src="space.js"></script>
     <script src="app.js"></script>
 </body>

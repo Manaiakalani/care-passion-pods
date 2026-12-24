@@ -65,6 +65,39 @@ npx serve .
 
 The app connects to Firebase Firestore, so data is shared in real-time across all visitors.
 
+### Admin Authentication & Firestore Security Rules
+
+Admin access uses Firebase Authentication email/password sign-in. No admin password or admin email is committed to this repository.
+
+1. **Enable Auth providers** in the Firebase console (Authentication → Sign-in method):
+   - **Anonymous** — backs the normal user flows (creating, voting, joining, leaving pods). Without it, writes are rejected by Firestore rules.
+   - **Email/Password** — used only for admin sign-in.
+2. **Create the admin user** under Authentication → Users (email + password).
+3. **Configure the admin allowlist** using one (or both) of:
+   - **Email allowlist (client + rules):** add the lowercase admin email to `adminEmails` in `config.js`:
+     ```js
+     window.CARE_PODS_CONFIG = {
+         adminEmails: ["admin@your-domain.com"]
+     };
+     ```
+     Then replace `replace_with_admin_email` in `firestore.rules` (inside `isAdmin()`) with the same lowercase email. Leaving `adminEmails` empty or the rules placeholder unchanged fails closed — no admin access.
+   - **Custom claim (recommended, rules only):** grant an `admin: true` claim to the admin user with the Firebase Admin SDK:
+     ```js
+     const admin = require("firebase-admin");
+     admin.initializeApp();
+     admin.auth().setCustomUserClaims("<ADMIN_UID>", { admin: true });
+     ```
+     The user must sign out and back in (or refresh their token) for the claim to take effect. With a custom claim you can leave `adminEmails` empty and the rules email placeholder untouched.
+4. **Deploy the Firestore rules** from the repo root (requires the Firebase CLI and a selected project):
+   ```bash
+   firebase use <your-project-id>
+   firebase deploy --only firestore:rules
+   ```
+
+`firestore.rules` requires authentication for all writes, keeps reads public for normal app flows, restricts approve/reject (`pending` → `proposal`/`rejected`) to admins, and limits non-admin pod updates to voting/joining/leaving/scheduling. Admin-only pages and buttons are hidden in the UI for non-admins, but enforcement happens in Firestore rules.
+
+> **Security note:** the previous hardcoded client-side admin password has been removed from the code, but it still exists in git history. Treat it as compromised and do not reuse it. Never commit real credentials or private keys.
+
 ### Running Tests
 ```bash
 # Install dependencies
@@ -87,6 +120,9 @@ care-passion-pods/
 ├── index.html          # Main HTML page
 ├── styles.css          # All styles (light/dark themes, responsive)
 ├── app.js              # App logic and Firebase integration
+├── config.js           # App config (admin email allowlist; empty = fail closed)
+├── firestore.rules     # Firestore security rules (auth writes, admin actions)
+├── firebase.json       # Firebase CLI config (Firestore rules, emulators)
 ├── theme.js            # Dark/light mode toggle
 ├── space.js            # Space background animation (stars, shooting stars, cats)
 ├── favicon.svg         # SVG favicon (space cat)

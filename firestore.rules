@@ -1,0 +1,118 @@
+rules_version = '2';
+
+// ============================================================================
+// Care Activity Pods — Firestore Security Rules
+// ============================================================================
+// SETUP REQUIRED BEFORE DEPLOYING:
+//   1. Replace REPLACE_WITH_ADMIN_EMAIL below with your admin account email
+//      (lowercase), matching config.js. Leaving the placeholder in place fails
+//      closed: no email can match it.
+//   2. Preferred alternative: grant an `admin: true` custom claim via the Admin
+//      SDK (see README) and leave the email placeholder untouched.
+//   3. Enable Anonymous and Email/Password providers in Firebase Authentication
+//      (anonymous sessions back the normal user flows; email/password is for
+//      admins).
+// ============================================================================
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        (request.auth.token.email is string &&
+          request.auth.token.email.lower() == 'replace_with_admin_email')
+      );
+    }
+
+    function podContentUnchanged() {
+      return request.resource.data.organizerName == resource.data.organizerName
+        && request.resource.data.location == resource.data.location
+        && request.resource.data.activityTitle == resource.data.activityTitle
+        && request.resource.data.activityDescription == resource.data.activityDescription
+        && request.resource.data.moraleMoney == resource.data.moraleMoney
+        && request.resource.data.activityType == resource.data.activityType
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // Pods: public reads; all writes require authentication.
+    // Approve/reject (pending -> proposal/rejected) is admin-only.
+    match /pods/{podId} {
+      allow read: if true;
+
+      allow create: if isSignedIn()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.organizerName is string
+        && request.resource.data.location is string
+        && request.resource.data.activityTitle is string
+        && request.resource.data.activityDescription is string
+        && request.resource.data.activityType is string
+        && request.resource.data.moraleMoney is string
+        && request.resource.data.votes is list
+        && request.resource.data.votes.size() == 0
+        && request.resource.data.members is list
+        && request.resource.data.members.size() == 1
+        && request.resource.data.members[0].role == 'Organizer';
+
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && podContentUnchanged()
+        && (
+          // Proposal: voting updates votes, and the 3rd vote activates it.
+          (
+            resource.data.status == 'proposal'
+            && request.resource.data.status in ['proposal', 'active']
+            && request.resource.data.votes is list
+            && request.resource.data.members is list
+            && request.resource.data.dateTime == resource.data.dateTime
+            && (
+              request.resource.data.status == 'proposal'
+              || request.resource.data.votes.size() >= 3
+            )
+          )
+          ||
+          // Active pod: joining/leaving members and setting date/time.
+          (
+            resource.data.status == 'active'
+            && request.resource.data.status == 'active'
+            && request.resource.data.votes == resource.data.votes
+            && request.resource.data.members is list
+            && (
+              request.resource.data.dateTime == resource.data.dateTime
+              || request.resource.data.dateTime is string
+            )
+          )
+        )
+      );
+
+      // Organizers delete their own pods via alias in the normal UI flow, so
+      // deletion requires authentication but not admin.
+      allow delete: if isSignedIn();
+    }
+
+    // Activity log: public reads, authenticated appends, admin cleanup.
+    match /activityLog/{entryId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.action is string
+        && request.resource.data.userName is string
+        && request.resource.data.podTitle is string;
+      allow update, delete: if isAdmin();
+    }
+
+    // Alias directory: public reads, admin-managed writes.
+    match /aliases/{aliasId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Site settings (How It Works / Pod Ideas text): public reads, admin writes.
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

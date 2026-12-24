@@ -12,19 +12,67 @@ const firebaseConfig = {
 
 firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
+const auth = firebase.auth();
 const podsCollection = db.collection("pods");
 const activityLogCollection = db.collection("activityLog");
+
+// ===========================
+// Authentication
+// ===========================
+// Admin allowlist lives in config.js (window.CARE_PODS_CONFIG.adminEmails).
+// It defaults to an empty list so admin sign-in fails closed until configured.
+// Accounts with an `admin: true` Firebase custom claim are also accepted.
+function getConfiguredAdminEmails() {
+    const cfg = (typeof window !== "undefined" && window.CARE_PODS_CONFIG) || {};
+    const raw = Array.isArray(cfg.adminEmails) ? cfg.adminEmails : [];
+    return raw
+        .filter(email => typeof email === "string")
+        .map(email => email.trim().toLowerCase())
+        .filter(email => email && !email.includes("replace_with_admin_email") && !email.includes("your_admin"));
+}
+const configuredAdminEmails = getConfiguredAdminEmails();
+
+// Resolves once the initial auth state has been established (or failed).
+// Write handlers await this so Firestore requests carry an auth token.
+let resolveAuthReady;
+const authReady = new Promise((resolve) => { resolveAuthReady = resolve; });
+let authReadySettled = false;
+function markAuthReady() {
+    if (!authReadySettled) {
+        authReadySettled = true;
+        resolveAuthReady();
+    }
+}
+
+// Normal user flows are backed by an anonymous Firebase session. Admin
+// email/password sign-in replaces it; signing out restores it.
+let anonymousSignInPromise = null;
+function ensureAnonymousSession() {
+    if (auth.currentUser) return Promise.resolve(auth.currentUser);
+    if (!anonymousSignInPromise) {
+        anonymousSignInPromise = auth.signInAnonymously()
+            .then(cred => cred.user)
+            .catch(err => {
+                console.warn("Anonymous sign-in failed (enable Anonymous auth in Firebase):", err);
+                return null;
+            })
+            .finally(() => { anonymousSignInPromise = null; });
+    }
+    return anonymousSignInPromise;
+}
 
 // ===========================
 // Activity Log
 // ===========================
 function logActivity(action, userName, podTitle) {
-    activityLogCollection.add({
-        action,
-        userName: userName || "Unknown",
-        podTitle: podTitle || "Unknown",
-        timestamp: firebase.firestore.FieldValue.serverTimestamp()
-    }).catch(err => console.warn("Activity log write failed:", err));
+    authReady
+        .then(() => activityLogCollection.add({
+            action,
+            userName: userName || "Unknown",
+            podTitle: podTitle || "Unknown",
+            timestamp: firebase.firestore.FieldValue.serverTimestamp()
+        }))
+        .catch(err => console.warn("Activity log write failed:", err));
 }
 
 function renderActivityLog(entries) {
@@ -188,6 +236,8 @@ function findUserPod(fullName) {
 const adminLoginBtn = document.getElementById("adminLoginBtn");
 const adminLoginModal = document.getElementById("adminLoginModal");
 const closeAdminLoginModal = document.getElementById("closeAdminLoginModal");
+const adminLoginForm = document.getElementById("adminLoginForm");
+const adminEmail = document.getElementById("adminEmail");
 const adminPassword = document.getElementById("adminPassword");
 const adminError = document.getElementById("adminError");
 const adminLoginSubmitBtn = document.getElementById("adminLoginSubmitBtn");
@@ -290,6 +340,8 @@ createPodForm.addEventListener("submit", async (e) => {
         return;
     }
 
+    await authReady;
+
     // Check if already in a pod
     const existingPod = findUserPod(fullName);
     if (existingPod) {
@@ -320,6 +372,7 @@ createPodForm.addEventListener("submit", async (e) => {
     };
 
     try {
+        await authReady;
         await podsCollection.add(pod);
         logActivity("proposed", fullName, activityTitle);
         closeModalFn(createModal);
@@ -596,6 +649,8 @@ joinSubmitBtn.addEventListener("click", async () => {
         return;
     }
 
+    await authReady;
+
     // Check if already in a pod
     const existingPod = findUserPod(fullName);
     if (existingPod) {
@@ -707,6 +762,7 @@ dateTimeSubmitBtn.addEventListener("click", async () => {
 
     const dateTimeString = `${formattedDate} at ${formattedTime} ${timezone}`;
 
+    await authReady;
     await podsCollection.doc(currentPodId).update({
         dateTime: dateTimeString
     });
@@ -715,13 +771,92 @@ dateTimeSubmitBtn.addEventListener("click", async () => {
 });
 
 // ===========================
-// Admin Login / Logout
+// Admin Login / Logout (Firebase Auth)
 // ===========================
+// Client-side admin check mirrors firestore.rules: an allowlisted email from
+// config.js OR an `admin: true` custom claim. Anonymous users are never admin.
+async function isAdminUser(user) {
+    if (!user || user.isAnonymous) return false;
+    const email = (user.email || "").trim().toLowerCase();
+    if (email && configuredAdminEmails.includes(email)) return true;
+    try {
+        const tokenResult = await user.getIdTokenResult();
+        return !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+    } catch (err) {
+        console.warn("Could not read admin custom claim:", err);
+        return false;
+    }
+}
+
+function showAdminError(message) {
+    adminError.textContent = message;
+    adminError.style.display = "block";
+}
+
+function mapAuthError(err) {
+    const code = err && err.code;
+    if (code === "auth/invalid-email" || code === "auth/invalid-credential" ||
+        code === "auth/wrong-password" || code === "auth/user-not-found") {
+        return "Invalid email or password.";
+    }
+    if (code === "auth/too-many-requests") {
+        return "Too many failed attempts. Please wait and try again.";
+    }
+    if (code === "auth/operation-not-allowed") {
+        return "Email/password sign-in is not enabled for this project.";
+    }
+    if (code === "auth/network-request-failed") {
+        return "Network error. Please check your connection and try again.";
+    }
+    return "Admin sign-in failed. Please try again.";
+}
+
+function setAdminUI(admin, email) {
+    isAdmin = !!admin;
+    document.body.classList.toggle("admin-mode", isAdmin);
+    exitAdminBtn.style.display = isAdmin ? "block" : "none";
+    adminLoginBtn.textContent = isAdmin ? "Admin \u2713" : "Admin Log In";
+    adminLoginBtn.title = isAdmin && email ? `Signed in as ${email}` : "";
+    adminReviewNavLink.forEach(el => el.style.display = isAdmin ? "inline-block" : "none");
+    if (isAdmin) {
+        enableAdminTextBoxes();
+    } else {
+        disableAdminTextBoxes();
+        // If on an admin-only page, navigate away
+        const onAdminPage = document.getElementById("page-adminreview").classList.contains("active") ||
+            document.getElementById("page-reporting").classList.contains("active");
+        if (onAdminPage) navigateTo("dashboard");
+    }
+}
+
+async function handleAuthState(user) {
+    try {
+        if (!user) {
+            setAdminUI(false);
+            await ensureAnonymousSession();
+            markAuthReady();
+            return;
+        }
+        if (user.isAnonymous) {
+            setAdminUI(false);
+            markAuthReady();
+            return;
+        }
+        const admin = await isAdminUser(user);
+        setAdminUI(admin, user.email || "");
+        markAuthReady();
+    } catch (err) {
+        console.warn("Auth state handling failed:", err);
+        setAdminUI(false);
+        markAuthReady();
+    }
+}
+
 adminLoginBtn.addEventListener("click", () => {
     if (isAdmin) {
         exitAdmin();
     } else {
-        adminPassword.value = "";
+        adminLoginForm.reset();
         adminError.style.display = "none";
         openModal(adminLoginModal);
     }
@@ -729,41 +864,44 @@ adminLoginBtn.addEventListener("click", () => {
 
 closeAdminLoginModal.addEventListener("click", () => closeModalFn(adminLoginModal));
 
-adminLoginSubmitBtn.addEventListener("click", () => {
-    const pw = adminPassword.value;
-    if (pw === "aalejandro") {
-        isAdmin = true;
-        document.body.classList.add("admin-mode");
-        exitAdminBtn.style.display = "block";
-        adminLoginBtn.textContent = "Admin \u2713";
-        adminReviewNavLink.forEach(el => el.style.display = "inline-block");
-        enableAdminTextBoxes();
+adminLoginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = adminEmail.value.trim();
+    const password = adminPassword.value;
+    adminError.style.display = "none";
+
+    if (!email || !password) {
+        showAdminError("Enter your admin email and password.");
+        return;
+    }
+
+    adminLoginSubmitBtn.disabled = true;
+    try {
+        const credential = await auth.signInWithEmailAndPassword(email, password);
+        const admin = await isAdminUser(credential.user);
+        if (!admin) {
+            await auth.signOut().catch(() => {});
+            await ensureAnonymousSession();
+            showAdminError("This account is not authorized for admin access.");
+            return;
+        }
+        adminPassword.value = "";
         closeModalFn(adminLoginModal);
-    } else {
-        adminError.style.display = "block";
+    } catch (err) {
+        showAdminError(mapAuthError(err));
+    } finally {
+        adminLoginSubmitBtn.disabled = false;
     }
 });
 
-// Allow Enter key to submit admin password
-adminPassword.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-        e.preventDefault();
-        adminLoginSubmitBtn.click();
+async function exitAdmin() {
+    setAdminUI(false);
+    try {
+        await auth.signOut();
+    } catch (err) {
+        console.warn("Admin sign-out failed:", err);
     }
-});
-
-function exitAdmin() {
-    isAdmin = false;
-    document.body.classList.remove("admin-mode");
-    exitAdminBtn.style.display = "none";
-    adminLoginBtn.textContent = "Admin Log In";
-    adminReviewNavLink.forEach(el => el.style.display = "none");
-    // If on admin-only page, navigate away
-    if (document.getElementById("page-adminreview").classList.contains("active") ||
-        document.getElementById("page-reporting").classList.contains("active")) {
-        navigateTo("dashboard");
-    }
-    disableAdminTextBoxes();
+    await ensureAnonymousSession();
 }
 
 exitAdminBtn.addEventListener("click", exitAdmin);
@@ -783,7 +921,19 @@ deleteCancelBtn.addEventListener("click", () => {
 
 deleteConfirmBtn.addEventListener("click", async () => {
     if (!deletePodId) return;
-    await podsCollection.doc(deletePodId).delete();
+    if (!isAdmin) {
+        alert("Admin sign-in required.");
+        deletePodId = null;
+        closeModalFn(deleteConfirmModal);
+        return;
+    }
+    try {
+        await authReady;
+        await podsCollection.doc(deletePodId).delete();
+    } catch (err) {
+        console.error("Failed to delete pod:", err);
+        alert("Could not delete this pod. Please make sure you are signed in as an admin.");
+    }
     deletePodId = null;
     closeModalFn(deleteConfirmModal);
 });
@@ -834,11 +984,25 @@ function disableAdminTextBoxes() {
 }
 
 saveHowItWorks.addEventListener("click", async () => {
-    await settingsDoc.set({ howItWorks: howItWorksText.value }, { merge: true });
+    if (!isAdmin) return;
+    try {
+        await authReady;
+        await settingsDoc.set({ howItWorks: howItWorksText.value }, { merge: true });
+    } catch (err) {
+        console.error("Failed to save How It Works:", err);
+        alert("Could not save changes. Please make sure you are signed in as an admin.");
+    }
 });
 
 savePodIdeas.addEventListener("click", async () => {
-    await settingsDoc.set({ podIdeas: podIdeasText.value }, { merge: true });
+    if (!isAdmin) return;
+    try {
+        await authReady;
+        await settingsDoc.set({ podIdeas: podIdeasText.value }, { merge: true });
+    } catch (err) {
+        console.error("Failed to save Pod Ideas:", err);
+        alert("Could not save changes. Please make sure you are signed in as an admin.");
+    }
 });
 
 // ===========================
@@ -878,17 +1042,37 @@ function renderReviewTile(doc) {
     `;
     tile.querySelector(".btn-approve").addEventListener("click", async (e) => {
         e.stopPropagation();
-        await podsCollection.doc(doc.id).update({ status: "proposal" });
-        logActivity("approved", "Admin", data.activityTitle);
+        if (!isAdmin) {
+            alert("Admin sign-in required.");
+            return;
+        }
+        try {
+            await authReady;
+            await podsCollection.doc(doc.id).update({ status: "proposal" });
+            logActivity("approved", auth.currentUser?.email || "Admin", data.activityTitle);
+        } catch (err) {
+            console.error("Failed to approve pod:", err);
+            alert("Could not approve this pod. Admin permission is required.");
+        }
     });
     tile.querySelector(".btn-reject").addEventListener("click", async (e) => {
         e.stopPropagation();
+        if (!isAdmin) {
+            alert("Admin sign-in required.");
+            return;
+        }
         if (confirm("Reject this pod? It will be marked as rejected.")) {
-            await podsCollection.doc(doc.id).update({
-                status: "rejected",
-                rejectedAt: new Date().toISOString()
-            });
-            logActivity("rejected", "Admin", data.activityTitle);
+            try {
+                await authReady;
+                await podsCollection.doc(doc.id).update({
+                    status: "rejected",
+                    rejectedAt: new Date().toISOString()
+                });
+                logActivity("rejected", auth.currentUser?.email || "Admin", data.activityTitle);
+            } catch (err) {
+                console.error("Failed to reject pod:", err);
+                alert("Could not reject this pod. Admin permission is required.");
+            }
         }
     });
     return tile;
@@ -935,6 +1119,8 @@ document.getElementById("leaveSubmitBtn").addEventListener("click", async () => 
         alert("Invalid alias");
         return;
     }
+
+    await authReady;
 
     const podRef = podsCollection.doc(currentPodId);
     const podSnap = await podRef.get();
@@ -1198,3 +1384,9 @@ podsCollection.where("status", "==", "pending").onSnapshot(() => updateReporting
         closeFeedbackModal.addEventListener("click", () => closeModalFn(feedbackModal));
     }
 })();
+
+// ===========================
+// Auth State Bootstrap
+// ===========================
+// Registered last so every DOM reference used by setAdminUI is initialized.
+auth.onAuthStateChanged(handleAuthState);
