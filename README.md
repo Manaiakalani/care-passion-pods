@@ -1,8 +1,14 @@
 # 🐱🚀 Care Activity Pods
 
-A community-driven platform for organizing and joining group activities — called **pods**. Whether it's a hiking trip, a cooking class, or a game night, pods make it easy to find people who share your interests.
+**Propose, vote on, and join group activities — called pods — from one real-time community dashboard.**
 
-Built with HTML, CSS, JavaScript, and Firebase Firestore. Features a space theme with floating rocket cats! 🌌
+Care Activity Pods is a community-driven platform for organizing and joining group activities. Whether it's a hiking trip, a cooking class, or a game night, pods make it easy to find people who share your interests: teammates propose an activity, an admin reviews it, three votes activate it, and anyone can then join.
+
+Built with HTML, CSS, vanilla JavaScript, and Firebase Firestore. Features a space theme with floating rocket cats, plus dark and light modes. 🌌
+
+> **Live demo:** no hosted demo is currently published from this repository. Run it locally with the steps below — it works against Firebase Firestore for real-time shared data.
+
+**Keywords:** activity pods · group activities · community platform · pod proposals · team morale · voting board · Firebase Firestore · dark mode · space theme
 
 ![Dashboard Dark Mode](screenshots/dashboard-dark.png)
 
@@ -54,7 +60,7 @@ Built with HTML, CSS, JavaScript, and Firebase Firestore. Features a space theme
 ### Running Locally
 ```bash
 # Clone the repository
-git clone https://github.com/AAlejandro96/care-passion-pods.git
+git clone https://github.com/Manaiakalani/care-passion-pods.git
 cd care-passion-pods
 
 # Open in browser
@@ -63,7 +69,7 @@ open index.html
 npx serve .
 ```
 
-The app connects to Firebase Firestore, so data is shared in real-time across all visitors.
+The app connects to Firebase Firestore, so data is shared in real-time across all visitors. To point it at your own Firebase project, configure Firebase Auth and Firestore as described below.
 
 ### Admin Authentication & Firestore Security Rules
 
@@ -160,6 +166,15 @@ Fully responsive with:
 
 Created by **Antonio Alejandro** — helping teams build connections through shared activities.
 
+## 🤝 Contributing
+
+Issues and pull requests are welcome.
+
+1. Fork the repository and create a feature branch.
+2. Keep changes small and focused, and preserve the dark/light theme and mobile behavior.
+3. Run `npm install && npm test` before opening a PR.
+4. Never commit real admin emails, passwords, API keys, or service-account credentials. Use the custom-claim admin path if you don't want to edit `firestore.rules`.
+
 ## 📄 License
 
-This project is open source.
+This project is open source under the ISC License (see `package.json`).

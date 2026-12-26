@@ -10,15 +10,23 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AAlejandro96/care-passion-pods.git"
+    "url": "git+https://github.com/Manaiakalani/care-passion-pods.git"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "activity-pods",
+    "community",
+    "group-activities",
+    "firebase",
+    "firestore",
+    "dark-mode",
+    "vanilla-javascript"
+  ],
+  "author": "Antonio Alejandro",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/AAlejandro96/care-passion-pods/issues"
+    "url": "https://github.com/Manaiakalani/care-passion-pods/issues"
   },
-  "homepage": "https://github.com/AAlejandro96/care-passion-pods#readme",
+  "homepage": "https://github.com/Manaiakalani/care-passion-pods#readme",
   "devDependencies": {
     "@playwright/test": "^1.59.1",
     "serve": "^14.2.6"
